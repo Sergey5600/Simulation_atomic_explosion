@@ -95,6 +95,11 @@ public:
     std::size_t memory_bytes() const;
     StageProfiler& profiler() { return profiler_; }
 
+    // The conserved variables under names starting with `prefix` (checkpoints); everything
+    // else follows from the scene settings.
+    void save_state(CheckpointWriter& w, const std::string& prefix) const;
+    void load_state(CheckpointReader& r, const std::string& prefix);
+
     // Raw arrays for tests and kernels (rho, mx, my, mz, E, rhoY...).
     FieldView var(int v) { return {u_[std::size_t(v)].data(), grid_.dims}; }
 

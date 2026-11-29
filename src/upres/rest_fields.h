@@ -19,10 +19,15 @@
 // matches the grid of that moment. The fields are smooth, so they live on a grid
 // with twice the voxel size of the simulation.
 
+#include <string>
+
 #include "core/grid.h"
 #include "lowmach/mac.h"
 
 namespace sim {
+
+class CheckpointWriter;
+class CheckpointReader;
 
 struct RestParams {
     bool enabled = true;
@@ -42,6 +47,10 @@ public:
     void advect(const MacView& vel, double dt, double time);
     // Follows the simulation grid when it doubles (LowMachSolver::coarsen_domain).
     void coarsen(const GridInfo& new_sim_grid);
+
+    // Fields, grids and reset clocks under names starting with `prefix` (checkpoints).
+    void save_state(CheckpointWriter& w, const std::string& prefix) const;
+    void load_state(CheckpointReader& r, const std::string& prefix);
 
     // Weight of field A in the cross-fade at `time`; field B gets 1 - weight.
     float weight_a(double time) const;

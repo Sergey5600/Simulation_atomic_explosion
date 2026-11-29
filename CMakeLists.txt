@@ -77,11 +77,13 @@ set(SIM_HOST_SOURCES
   src/core/backend.cpp
   src/core/memory.cpp
   src/core/log.cpp
+  src/core/system.cpp
   src/core/schedule.cpp
   src/io/config.cpp
   src/io/vdb_writer.cpp
   src/io/vdb_compare.cpp
   src/io/manifest.cpp
+  src/io/checkpoint.cpp
   src/preview/preview.cpp
   src/physics/atmosphere.cpp
   src/scenes/scene.cpp
@@ -135,6 +137,7 @@ if(SIM_BUILD_TESTS)
     tests/test_lowmach.cpp
     tests/test_compressible.cpp
     tests/test_upres.cpp
+    tests/test_checkpoint.cpp
   )
   target_include_directories(simtests SYSTEM PRIVATE ${DOCTEST_INCLUDE_DIR})
   target_link_libraries(simtests PRIVATE simcore)

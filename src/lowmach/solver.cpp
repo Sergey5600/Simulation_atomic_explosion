@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "core/noise.h"
+#include "io/checkpoint.h"
 #include "core/parallel.h"
 #include "physics/constants.h"
 #include "physics/humidity.h"
@@ -968,6 +969,49 @@ void LowMachSolver::export_field(ExportField field, FieldView out, float flame_t
         }
         out(i, j, k) = v;
     });
+}
+
+void LowMachSolver::save_state(CheckpointWriter& w, const std::string& prefix) const {
+    w.put(prefix + "grid", grid_);
+    w.put(prefix + "step_count", step_count_);
+    w.put(prefix + "age_clock", age_clock_);
+    w.put(prefix + "scalar_count", std::uint32_t(scalars_.size()));
+    for (std::size_t s = 0; s < scalars_.size(); ++s) w.put_buffer(prefix + "scalar." + std::to_string(s), scalars_[s]);
+    w.put_buffer(prefix + "vel.u", vel_.u);
+    w.put_buffer(prefix + "vel.v", vel_.v);
+    w.put_buffer(prefix + "vel.w", vel_.w);
+    w.put_buffer(prefix + "pressure", pressure_.warm_start());
+}
+
+void LowMachSolver::load_state(CheckpointReader& r, const std::string& prefix) {
+    const GridInfo g = r.get<GridInfo>(prefix + "grid");
+    if (g.dims.x != grid_.dims.x || g.dims.y != grid_.dims.y || g.dims.z != grid_.dims.z) {
+        throw std::runtime_error("checkpoint grid " + std::to_string(g.dims.x) + " x " + std::to_string(g.dims.y) + " x " +
+                                 std::to_string(g.dims.z) + " does not match the scene grid");
+    }
+    if (r.get<std::uint32_t>(prefix + "scalar_count") != std::uint32_t(scalars_.size())) {
+        throw std::runtime_error("checkpoint has a different set of fields (dust, humidity or age switched on or off?)");
+    }
+    if (g.dx != grid_.dx || g.origin.x != grid_.origin.x || g.origin.y != grid_.origin.y || g.origin.z != grid_.origin.z) {
+        // The domain had grown: rebuild what depends on the voxel size and position.
+        grid_ = g;
+        ambient_ = AtmosphereColumns(atmosphere_, g, dev_);
+        upload_wind(wind_, g, dev_, wind_u_, wind_v_);
+        if (humidity_.enabled) {
+            const std::vector<float> q = ambient_humidity(humidity_, atmosphere_, g);
+            ambient_qv_.allocate(dev_, q.size());
+            ambient_qv_.upload(q.data(), q.size());
+        }
+        pressure_ = PressureSolver(dev_, g.dims, g.dx);
+    }
+    step_count_ = r.get<std::uint32_t>(prefix + "step_count");
+    age_clock_ = r.get<float>(prefix + "age_clock");
+    for (std::size_t s = 0; s < scalars_.size(); ++s) r.get_buffer(prefix + "scalar." + std::to_string(s), scalars_[s]);
+    r.get_buffer(prefix + "vel.u", vel_.u);
+    r.get_buffer(prefix + "vel.v", vel_.v);
+    r.get_buffer(prefix + "vel.w", vel_.w);
+    r.get_buffer(prefix + "pressure", pressure_.warm_start());
+    update_density();
 }
 
 }  // namespace sim

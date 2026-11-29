@@ -7,6 +7,7 @@
 
 #include "compressible/euler.h"
 #include "core/log.h"
+#include "io/checkpoint.h"
 #include "scenes/fireball_rise.h"
 
 namespace sim {
@@ -81,6 +82,35 @@ public:
     const RestFields* rest_fields() const override { return blast_ ? rest_.get() : rise_->rest_fields(); }
     std::string profile_report() override {
         return blast_ ? blast_->profiler().report_and_reset() : rise_->profile_report();
+    }
+
+    void save_checkpoint(CheckpointWriter& w) const override {
+        w.put("burst.stage", std::uint8_t(blast_ ? 0 : 1));
+        w.put("burst.time", time_);
+        if (blast_) {
+            blast_->save_state(w, "blast.");
+            w.put("blast.has_rest", std::uint8_t(rest_ ? 1 : 0));
+            if (rest_) rest_->save_state(w, "blast.rest.");
+        } else {
+            rise_->save_state(w, "rise.");
+        }
+    }
+
+    void load_checkpoint(CheckpointReader& r) override {
+        if (!blast_) throw std::runtime_error("surface_burst: a checkpoint can only be loaded into a new scene");
+        time_ = r.get<double>("burst.time");
+        if (r.get<std::uint8_t>("burst.stage") == 0) {
+            if ((r.get<std::uint8_t>("blast.has_rest") != 0) != bool(rest_)) {
+                throw std::runtime_error("checkpoint and scene differ in the rest fields (\"rest\" in output.fields or [detail] enabled)");
+            }
+            blast_->load_state(r, "blast.");
+            if (rest_) rest_->load_state(r, "blast.rest.");
+        } else {
+            // Past the handoff: build the buoyant phase directly, its state comes from the file.
+            blast_.reset();
+            rise_ = std::make_unique<RisePhase>(cfg_, dev_, atmosphere_, std::move(rest_));
+            rise_->load_state(r, "rise.");
+        }
     }
 
 private:

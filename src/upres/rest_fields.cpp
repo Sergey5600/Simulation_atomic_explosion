@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/parallel.h"
+#include "io/checkpoint.h"
 
 namespace sim {
 
@@ -157,6 +158,26 @@ void RestFields::coarsen(const GridInfo& new_sim_grid) {
     }
     sim_grid_ = new_sim_grid;
     grid_ = ng;
+}
+
+void RestFields::save_state(CheckpointWriter& w, const std::string& prefix) const {
+    w.put(prefix + "sim_grid", sim_grid_);
+    w.put(prefix + "grid", grid_);
+    w.put(prefix + "length", length_);
+    w.put(prefix + "period", period_);
+    for (int c = 0; c < 6; ++c) w.put_buffer(prefix + "field." + std::to_string(c), buf_[c]);
+}
+
+void RestFields::load_state(CheckpointReader& r, const std::string& prefix) {
+    const GridInfo g = r.get<GridInfo>(prefix + "grid");
+    if (g.dims.x != grid_.dims.x || g.dims.y != grid_.dims.y || g.dims.z != grid_.dims.z) {
+        throw std::runtime_error("checkpoint rest grid does not match the scene grid");
+    }
+    sim_grid_ = r.get<GridInfo>(prefix + "sim_grid");
+    grid_ = g;
+    r.get_bytes(prefix + "length", length_, sizeof(length_));
+    r.get_bytes(prefix + "period", period_, sizeof(period_));
+    for (int c = 0; c < 6; ++c) r.get_buffer(prefix + "field." + std::to_string(c), buf_[c]);
 }
 
 }  // namespace sim

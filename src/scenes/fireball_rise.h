@@ -33,6 +33,8 @@ public:
     GridInfo grid() const { return solver_.grid(); }
     double time() const { return time_; }
     void set_time(double t);
+    void save_state(CheckpointWriter& w, const std::string& prefix) const;
+    void load_state(CheckpointReader& r, const std::string& prefix);
     std::size_t memory_bytes() const { return solver_.memory_bytes() + (rest_ ? rest_->memory_bytes() : 0); }
     const RestFields* rest_fields() const { return rest_.get(); }
     std::string profile_report() { return solver_.profiler().report_and_reset(); }

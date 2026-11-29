@@ -7,6 +7,7 @@
 #include "core/log.h"
 #include "core/noise.h"
 #include "core/parallel.h"
+#include "io/checkpoint.h"
 #include "lowmach/solver.h"
 
 namespace sim {
@@ -80,6 +81,27 @@ void RisePhase::set_time(double t) {
         rest_->reset(t);
         fresh_rest_ = false;
     }
+}
+
+void RisePhase::save_state(CheckpointWriter& w, const std::string& prefix) const {
+    w.put(prefix + "time", time_);
+    w.put(prefix + "expansions", expansions_);
+    w.put(prefix + "steps_since_check", steps_since_check_);
+    w.put(prefix + "has_rest", std::uint8_t(rest_ ? 1 : 0));
+    solver_.save_state(w, prefix + "solver.");
+    if (rest_) rest_->save_state(w, prefix + "rest.");
+}
+
+void RisePhase::load_state(CheckpointReader& r, const std::string& prefix) {
+    if ((r.get<std::uint8_t>(prefix + "has_rest") != 0) != bool(rest_)) {
+        throw std::runtime_error("checkpoint and scene differ in the rest fields (\"rest\" in output.fields or [detail] enabled)");
+    }
+    time_ = r.get<double>(prefix + "time");
+    expansions_ = r.get<int>(prefix + "expansions");
+    steps_since_check_ = r.get<int>(prefix + "steps_since_check");
+    fresh_rest_ = false;
+    solver_.load_state(r, prefix + "solver.");
+    if (rest_) rest_->load_state(r, prefix + "rest.");
 }
 
 void RisePhase::advance_to(double t) {
@@ -169,6 +191,8 @@ public:
     std::string profile_report() override { return rise_.profile_report(); }
     const RestFields* rest_fields() const override { return rise_.rest_fields(); }
     std::size_t memory_bytes() const override { return rise_.memory_bytes(); }
+    void save_checkpoint(CheckpointWriter& w) const override { rise_.save_state(w, "rise."); }
+    void load_checkpoint(CheckpointReader& r) override { rise_.load_state(r, "rise."); }
 
 private:
     Atmosphere atmosphere_;

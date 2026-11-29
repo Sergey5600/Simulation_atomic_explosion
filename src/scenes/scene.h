@@ -10,6 +10,9 @@
 
 namespace sim {
 
+class CheckpointWriter;
+class CheckpointReader;
+
 class Scene {
 public:
     virtual ~Scene() = default;
@@ -30,6 +33,11 @@ public:
     virtual std::size_t memory_bytes() const { return 0; }
     // Rest fields for render-time detail, or null when the scene has none.
     virtual const RestFields* rest_fields() const { return nullptr; }
+
+    // Checkpoints: the whole evolving state, so that a scene built from the same settings
+    // and loaded from it continues exactly as the original run would have.
+    virtual void save_checkpoint(CheckpointWriter& w) const = 0;
+    virtual void load_checkpoint(CheckpointReader& r) = 0;
 };
 
 // Rest fields are computed only when they are exported.

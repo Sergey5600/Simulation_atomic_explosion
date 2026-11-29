@@ -31,7 +31,12 @@ void print_usage() {
         "  --preview-every N        write a PNG preview every N frames (0 = off)\n"
         "  --slices-every N         write density/vorticity slice PNGs every N frames (0 = off)\n"
         "  --profile                print the time of each solver stage per step\n"
-        "  --info                   print available devices and exit\n");
+        "  --resume                 continue from <out>/checkpoint.bin (start from frame 1 if there is none)\n"
+        "  --checkpoint-every N     save a checkpoint every N frames (0 = off; default from scene, 24)\n"
+        "  --sync-write             write each frame before computing the next (less RAM, slower)\n"
+        "  --info                   print available devices and exit\n"
+        "\n"
+        "Ctrl+C once finishes the current frame, saves a checkpoint and stops; --resume continues.\n");
 }
 
 int to_int(const char* s, const char* flag) {
@@ -128,6 +133,12 @@ int main(int argc, char** argv) {
                 opt.slices_every = to_int(next("--slices-every"), "--slices-every");
             } else if (arg == "--profile") {
                 opt.profile = true;
+            } else if (arg == "--resume") {
+                opt.resume = true;
+            } else if (arg == "--checkpoint-every") {
+                opt.checkpoint_every = to_int(next("--checkpoint-every"), "--checkpoint-every");
+            } else if (arg == "--sync-write") {
+                opt.sync_write = true;
             } else if (!arg.empty() && arg[0] == '-') {
                 throw std::runtime_error("unknown option " + arg);
             } else if (opt.scene_path.empty()) {

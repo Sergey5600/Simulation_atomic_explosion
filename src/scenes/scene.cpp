@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "io/checkpoint.h"
 #include "scenes/fireball_rise.h"
 #include "scenes/surface_burst.h"
 #include "scenes/test_fireball.h"
@@ -27,6 +28,12 @@ public:
         generated_ = false;
     }
     GridInfo grid() const override { return cfg_.grid; }
+
+    void save_checkpoint(CheckpointWriter& w) const override { w.put("test.time", time_); }
+    void load_checkpoint(CheckpointReader& r) override {
+        time_ = r.get<double>("test.time");
+        generated_ = false;
+    }
 
     void export_field(ExportField f, float* host) override {
         const std::size_t n = std::size_t(cfg_.grid.count());

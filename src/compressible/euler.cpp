@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "core/noise.h"
+#include "io/checkpoint.h"
 #include "core/parallel.h"
 #include "lowmach/mac.h"
 #include "physics/constants.h"
@@ -678,6 +679,23 @@ float CompressibleSolver::shock_radius() {
         const Float3 c = g.cell_center(i, j, 0);
         return sqrtf(c.x * c.x + c.y * c.y);
     });
+}
+
+void CompressibleSolver::save_state(CheckpointWriter& w, const std::string& prefix) const {
+    w.put(prefix + "grid", grid_);
+    w.put(prefix + "vars", std::uint32_t(u_.size()));
+    for (std::size_t v = 0; v < u_.size(); ++v) w.put_buffer(prefix + "u." + std::to_string(v), u_[v]);
+}
+
+void CompressibleSolver::load_state(CheckpointReader& r, const std::string& prefix) {
+    const GridInfo g = r.get<GridInfo>(prefix + "grid");
+    if (g.dims.x != grid_.dims.x || g.dims.y != grid_.dims.y || g.dims.z != grid_.dims.z || g.dx != grid_.dx) {
+        throw std::runtime_error("checkpoint grid does not match the scene grid");
+    }
+    if (r.get<std::uint32_t>(prefix + "vars") != std::uint32_t(u_.size())) {
+        throw std::runtime_error("checkpoint has a different set of blast-stage variables");
+    }
+    for (std::size_t v = 0; v < u_.size(); ++v) r.get_buffer(prefix + "u." + std::to_string(v), u_[v]);
 }
 
 }  // namespace sim

@@ -25,6 +25,8 @@ struct OutputConfig {
     std::vector<std::string> fields;  // exported grids
     int preview_every = 0;            // write a PNG preview every N frames (0 = off)
     int slices_every = 0;             // write density/vorticity slice PNGs every N frames (0 = off)
+    int checkpoint_every = 24;        // save the simulation state every N frames for --resume (0 = off)
+    bool async_write = true;          // write frame N in the background while frame N + 1 is computed
     ExportSchedule schedule;
 };
 

@@ -19,6 +19,7 @@
 //         vapour lightens the air (virtual temperature), cloud water weighs it down
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "core/export_field.h"
@@ -33,6 +34,9 @@
 #include "physics/wind.h"
 
 namespace sim {
+
+class CheckpointWriter;
+class CheckpointReader;
 
 struct RadiationParams {
     float absorption = 3e-4f;             // 1/m, Planck-mean absorption of the hot gas at reference_temperature
@@ -154,6 +158,12 @@ public:
     float max_temperature();
     float max_speed();
     CloudDiagnostics diagnostics();
+
+    // Everything that evolves (grid, transported fields, velocity, pressure warm start, step
+    // counters) under names starting with `prefix`. load_state needs a solver built from the
+    // same scene settings; the grid may differ in voxel size and origin (a grown domain).
+    void save_state(CheckpointWriter& w, const std::string& prefix) const;
+    void load_state(CheckpointReader& r, const std::string& prefix);
 
     const GridInfo& grid() const { return grid_; }
     Device device() const { return dev_; }

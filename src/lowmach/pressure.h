@@ -29,6 +29,9 @@ public:
     ProjectionStats project(MacField& vel, FieldView source, float tolerance, int max_iterations);
 
     int levels() const { return int(levels_.size()); }
+    // The last solution, which warm-starts the next projection (saved in checkpoints).
+    Buffer<float>& warm_start() { return phi_; }
+    const Buffer<float>& warm_start() const { return phi_; }
     std::size_t memory_bytes() const;
 
     // Multigrid building blocks. Public only because nvcc does not allow device
