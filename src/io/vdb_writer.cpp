@@ -10,6 +10,8 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "core/log.h"
+
 namespace sim {
 
 namespace {
@@ -31,7 +33,13 @@ openvdb::CoordBBox dense_bbox(const GridInfo& g) {
 }  // namespace
 
 VdbWriteStats write_vdb(const std::string& path, const VdbFrame& frame, const VdbWriteOptions& opt) {
-    std::call_once(g_vdb_init, [] { openvdb::initialize(); });
+    std::call_once(g_vdb_init, [] {
+        openvdb::initialize();
+        if (!openvdb::io::Archive::hasBloscCompression()) {
+            log_warn("this OpenVDB build has no Blosc: .vdb files fall back to zip, which is several times slower to "
+                     "write and read (rebuild OpenVDB with Blosc)");
+        }
+    });
 
     const GridInfo& g = frame.grid;
     const auto xform = make_transform(g, opt.world_scale);
