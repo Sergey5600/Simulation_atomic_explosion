@@ -232,6 +232,12 @@ void parse_blast(const toml::table& t, BlastParams& b) {
     b.fireball_dust_loading = float(get_or<double>(t, "fireball_dust_loading", b.fireball_dust_loading));
     bins(t, "fireball_dust_split", b.fireball_dust_split);
     b.blast_erosion = float(get_or<double>(t, "erosion", b.blast_erosion));
+    b.carbuncle_fix = get_or<bool>(t, "carbuncle_fix", b.carbuncle_fix);
+    b.hlle_jump_min = float(get_or<double>(t, "hlle_jump_min", b.hlle_jump_min));
+    b.hlle_jump_full = float(get_or<double>(t, "hlle_jump_full", b.hlle_jump_full));
+    if (b.hlle_jump_min < 0.f || b.hlle_jump_full <= b.hlle_jump_min) {
+        fail("blast: hlle_jump_full must be > hlle_jump_min >= 0");
+    }
     if (b.yield_kt <= 0.f || b.deposit_radius <= 0.f || b.handoff_time <= b.start_time) {
         fail("blast: yield_kt and deposit_radius must be > 0 and handoff_time > start_time");
     }

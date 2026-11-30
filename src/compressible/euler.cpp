@@ -64,6 +64,31 @@ struct EulerView {
         for (int s = 0; s < kES; ++s) q.y[s] = u.c[5 + s][idx] * inv;
         return q;
     }
+
+    // Full pressure of cell (i, j, k), indices clamped (the mirrored ground cell has the same pressure).
+    SIM_INLINE float pressure(int i, int j, int k) const {
+        k = k < 0 ? -1 - k : k;
+        k = k >= n.z ? n.z - 1 : k;
+        i = i < 0 ? 0 : (i >= n.x ? n.x - 1 : i);
+        j = j < 0 ? 0 : (j >= n.y ? n.y - 1 : j);
+        const std::int64_t idx = i + std::int64_t(n.x) * (j + std::int64_t(n.y) * k);
+        const float r = u.c[0][idx];
+        const float mx = u.c[1][idx], my = u.c[2][idx], mz = u.c[3][idx];
+        return (gamma - 1.f) * (u.c[4][idx] - 0.5f * (mx * mx + my * my + mz * mz) / r);
+    }
+
+    // Largest relative pressure jump across cell (i, j, k) in the two directions other than d.
+    SIM_INLINE float transverse_jump(int i, int j, int k, int d) const {
+        float jump = 0.f;
+        for (int t = 0; t < 3; ++t) {
+            if (t == d) continue;
+            const int ti = t == 0, tj = t == 1, tk = t == 2;
+            const float pp = pressure(i + ti, j + tj, k + tk), pm = pressure(i - ti, j - tj, k - tk);
+            const float lo = fminf(pp, pm);
+            if (lo > 0.f) jump = fmaxf(jump, fabsf(pp - pm) / lo);
+        }
+        return jump;
+    }
 };
 
 SIM_INLINE float mc_limiter(float a, float b) {
@@ -97,8 +122,9 @@ SIM_INLINE void euler_flux(const Prim& q, float gamma, float* f, float* u) {
     }
 }
 
-// HLLC approximate Riemann solver (Toro), rotated frame.
-SIM_INLINE void hllc(const Prim& L, const Prim& R, float gamma, float* F) {
+// HLLC approximate Riemann solver (Toro), rotated frame, blended with HLLE by `hlle`
+// (0 = HLLC, 1 = HLLE; both with the same Davis wave speed estimates).
+SIM_INLINE void hllc(const Prim& L, const Prim& R, float gamma, float* F, float hlle = 0.f) {
     const float cl = sqrtf(gamma * L.p / L.r), cr = sqrtf(gamma * R.p / R.r);
     const float sl = fminf(L.un - cl, R.un - cr);
     const float sr = fmaxf(L.un + cl, R.un + cr);
@@ -111,6 +137,11 @@ SIM_INLINE void hllc(const Prim& L, const Prim& R, float gamma, float* F) {
     }
     if (sr <= 0.f) {
         for (int v = 0; v < kEV; ++v) F[v] = fr[v];
+        return;
+    }
+    if (hlle >= 1.f) {
+        const float inv = 1.f / (sr - sl);
+        for (int v = 0; v < kEV; ++v) F[v] = (sr * fl[v] - sl * fr[v] + sl * sr * (ur[v] - ul[v])) * inv;
         return;
     }
     const float denom = L.r * (sl - L.un) - R.r * (sr - R.un);
@@ -129,6 +160,13 @@ SIM_INLINE void hllc(const Prim& L, const Prim& R, float gamma, float* F) {
     us[4] = factor * (uk[4] / q.r + (ss - q.un) * (ss + q.p / (q.r * (sk - q.un))));
     for (int s = 0; s < kES; ++s) us[5 + s] = factor * q.y[s];
     for (int v = 0; v < kEV; ++v) F[v] = fk[v] + sk * (us[v] - uk[v]);
+    if (hlle > 0.f) {
+        const float inv = 1.f / (sr - sl);
+        for (int v = 0; v < kEV; ++v) {
+            const float fe = (sr * fl[v] - sl * fr[v] + sl * sr * (ur[v] - ul[v])) * inv;
+            F[v] += hlle * (fe - F[v]);
+        }
+    }
 }
 
 SIM_INLINE Prim add_background(Prim q, float r0, float p0) {
@@ -138,10 +176,14 @@ SIM_INLINE Prim add_background(Prim q, float r0, float p0) {
 }
 
 // Fluxes through the faces normal to direction d (face (i, j, k) lies on the low side of cell (i, j, k)).
-void compute_fluxes(Device dev, const EulerView ev, ConsPointers flux, const float* rho0f, const float* p0f, int d) {
+// hlle_min >= hlle_full turns the carbuncle fix off (see BlastParams).
+void compute_fluxes(Device dev, const EulerView ev, ConsPointers flux, const float* rho0f, const float* p0f, int d,
+                    float hlle_min, float hlle_full) {
     const Int3 n = ev.n;
     const Int3 fd{n.x + (d == 0), n.y + (d == 1), n.z + (d == 2)};
     const float gamma = ev.gamma;
+    const bool fix = hlle_full > hlle_min;
+    const float hlle_inv = fix ? 1.f / (hlle_full - hlle_min) : 0.f;
     parallel_for(dev, fd, SIM_LAMBDA(int i, int j, int k) {
         const int di = d == 0, dj = d == 1, dk = d == 2;
         const Prim a = ev.load(i - 2 * di, j - 2 * dj, k - 2 * dk, d);
@@ -174,8 +216,13 @@ void compute_fluxes(Device dev, const EulerView ev, ConsPointers flux, const flo
             l = add_background(b, ev.rho0c[kb], ev.p0c[kb]);
             r = add_background(c, ev.rho0c[kc], ev.p0c[kc]);
         }
+        float hlle = 0.f;
+        if (fix) {
+            const float jump = fmaxf(ev.transverse_jump(i - di, j - dj, k - dk, d), ev.transverse_jump(i, j, k, d));
+            hlle = fminf(fmaxf((jump - hlle_min) * hlle_inv, 0.f), 1.f);
+        }
         float F[kEV];
-        hllc(l, r, gamma, F);
+        hllc(l, r, gamma, F, hlle);
         F[1] -= p0;  // the hydrostatic pressure gradient is balanced by the gravity source instead
 
         const std::int64_t idx = i + std::int64_t(fd.x) * (j + std::int64_t(fd.y) * k);
@@ -326,7 +373,9 @@ void CompressibleSolver::rk_stage(int src_set, int dst_set, float alpha, float b
     for (int d = 0; d < 3; ++d) {
         // The flux kernel reads only src; dst may be src's partner set but never src itself
         // while fluxes are still being computed from it.
-        detail::compute_fluxes(dev_, ev, flux, rho0_f_.data(), p0_f_.data(), d);
+        detail::compute_fluxes(dev_, ev, flux, rho0_f_.data(), p0_f_.data(), d,
+                               params_.carbuncle_fix ? params_.hlle_jump_min : 1.f,
+                               params_.carbuncle_fix ? params_.hlle_jump_full : 0.f);
         const Int3 fd{n.x + (d == 0), n.y + (d == 1), n.z + (d == 2)};
         const bool first = d == 0;
         parallel_for(dev_, n, SIM_LAMBDA(int i, int j, int k) {

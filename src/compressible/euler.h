@@ -2,7 +2,8 @@
 // Stage A: compressible gas dynamics for the first second of a surface burst.
 //
 // 3D Euler equations with gravity on a uniform grid, finite volumes, MUSCL
-// reconstruction (MC limiter) and the HLLC Riemann solver, SSP-RK2 in time.
+// reconstruction (MC limiter) and the HLLC Riemann solver (HLLE next to strong shocks
+// running along the faces, against the carbuncle), SSP-RK2 in time.
 // The hydrostatic atmosphere is subtracted in the reconstruction and in the
 // momentum flux, so the ambient air stays exactly at rest (well-balanced).
 //
@@ -46,6 +47,16 @@ struct BlastParams {
     float fireball_dust_loading = 0.02f;       // kg dust / kg air in the initial hemisphere
     float fireball_dust_split[kDustBins] = {0.5f, 0.3f, 0.2f};
     float blast_erosion = 3e-4f;               // dust lifting coefficient under the blast wind
+    // Carbuncle fix (HLLC/HLLE hybrid, after Quirk 1994): HLLC is prone to odd-even decoupling
+    // along a strong shock that lies parallel to the faces, which leaves rays and stripes along
+    // the grid axes in the blast and in the dust it lifts. A face whose two cells see a strong
+    // pressure jump across a *transverse* direction (the shock runs through the face's
+    // neighbours, not through the face) blends to the more dissipative HLLE flux; elsewhere,
+    // including the contact surface of the fireball (no pressure jump), HLLC stays.
+    // Jump = |p(+t) - p(-t)| / min(p(+t), p(-t)) over the cells on either side in direction t.
+    bool carbuncle_fix = true;
+    float hlle_jump_min = 0.5f;   // jump where the blend towards HLLE starts
+    float hlle_jump_full = 1.0f;  // jump from which the face uses HLLE only
 };
 
 class CompressibleSolver {
