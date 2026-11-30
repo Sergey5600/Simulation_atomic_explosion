@@ -10,6 +10,7 @@
 #include "core/backend.h"
 #include "core/grid.h"
 #include "core/log.h"
+#include "core/memory.h"
 #include "io/config.h"
 #include "io/manifest.h"
 #include "io/vdb_writer.h"
@@ -120,6 +121,7 @@ int run_scene(const RunOptions& opt) {
     const std::filesystem::path slice_dir = out_dir / "slices";
     if (cfg.output.slices_every > 0) std::filesystem::create_directories(slice_dir);
 
+    if (dev == Device::CUDA) sample_device_memory();  // baseline: CUDA context and other programs
     std::unique_ptr<Scene> scene = make_scene(cfg, dev);
     log_info("memory: simulation %s (export reuses its scratch)", format_bytes(double(scene->memory_bytes())).c_str());
     if (dev == Device::CUDA) {
@@ -127,6 +129,17 @@ int run_scene(const RunOptions& opt) {
         log_info("GPU memory: %s free of %s", format_bytes(double(mem.free_bytes)).c_str(),
                  format_bytes(double(mem.total_bytes)).c_str());
     }
+    const double cells = double(g.count());  // the cell counts stay the same when the domain grows
+    std::size_t reported_peak = 0;
+    auto report_peak_growth = [&](const char* when) {
+        const MemoryUsage mu = memory_usage(dev);
+        if (mu.peak <= reported_peak) return;
+        reported_peak = mu.peak;
+        const std::string st = scene->status();
+        log_info("memory peak %s: %s in simulation arrays (%.1f B per voxel) %s", when,
+                 format_bytes(double(mu.peak)).c_str(), mu.peak / cells, st.substr(0, st.find(' ')).c_str());
+    };
+    report_peak_growth("after setup");
 
     const std::size_t n = std::size_t(g.count());
     const bool want_velocity = wants(cfg.output.fields, "velocity");
@@ -295,11 +308,28 @@ int run_scene(const RunOptions& opt) {
                  scene->status().c_str());
         const std::string prof = scene->profile_report();
         if (!prof.empty()) log_info("  profile: %s", prof.c_str());
+        if (dev == Device::CUDA) sample_device_memory();
+        report_peak_growth("during");
     }
 
     log_info("done: %zu frames in %s (compute %s, export %s), %s written to %s", times.size(),
              format_seconds(total.seconds()).c_str(), format_seconds(t_sim).c_str(), format_seconds(t_io).c_str(),
              format_bytes(double(total_bytes)).c_str(), out_dir.string().c_str());
+    {
+        const MemoryUsage mu = memory_usage(dev);
+        log_info("memory: peak %s in simulation arrays = %.1f B per voxel (%.1f floats) of the %d x %d x %d grid",
+                 format_bytes(double(mu.peak)).c_str(), mu.peak / cells, mu.peak / cells / 4.0, g.dims.x, g.dims.y,
+                 g.dims.z);
+        if (dev == Device::CUDA && mu.gpu_total > 0) {
+            // cudaMemGetInfo sees the whole GPU: the baseline is the CUDA context plus other programs.
+            const std::size_t run = mu.gpu_used_peak > mu.gpu_used_first ? mu.gpu_used_peak - mu.gpu_used_first : 0;
+            log_info("GPU (cudaMemGetInfo): %s used before the run, peak %s of %s -> this run %s = %.1f B per voxel "
+                     "(arrays %s, the rest is driver overhead and fragmentation)",
+                     format_bytes(double(mu.gpu_used_first)).c_str(), format_bytes(double(mu.gpu_used_peak)).c_str(),
+                     format_bytes(double(mu.gpu_total)).c_str(), format_bytes(double(run)).c_str(), run / cells,
+                     format_bytes(double(mu.peak)).c_str());
+        }
+    }
     return 0;
 }
 

@@ -23,6 +23,10 @@ class PressureSolver {
 public:
     PressureSolver(Device dev, Int3 dims, float dx);
 
+    // Same cell counts, new voxel size (the domain grew): keeps the buffers and clears them, as a
+    // freshly constructed solver would be, without holding two solvers in memory at once.
+    void rescale(float dx);
+
     // Face coefficients 1/rho from the cell density (kg/m^3).
     void set_density(FieldView rho);
 

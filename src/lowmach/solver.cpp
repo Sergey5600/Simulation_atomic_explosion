@@ -268,7 +268,7 @@ void LowMachSolver::coarsen_domain() {
     wind_u_ = std::move(new_wu);
     wind_v_ = std::move(new_wv);
     if (humidity_.enabled) ambient_qv_ = std::move(new_qv);
-    pressure_ = PressureSolver(dev_, n, ng.dx);
+    pressure_.rescale(ng.dx);  // a new PressureSolver would briefly double its memory
 
     // The averaged velocity is not exactly divergence-free on the new grid.
     source_.zero();

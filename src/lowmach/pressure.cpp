@@ -80,6 +80,17 @@ PressureSolver::PressureSolver(Device dev, Int3 dims, float dx) : dev_(dev), dim
     }
 }
 
+void PressureSolver::rescale(float dx) {
+    dx_ = dx;
+    float h = dx;
+    for (Level& lv : levels_) {
+        lv.dx = h;
+        h *= 2.f;
+        for (Buffer<float>* b : {&lv.bx, &lv.by, &lv.bz, &lv.x, &lv.b, &lv.r}) b->zero();
+    }
+    for (Buffer<float>* b : {&phi_, &r_, &z_, &p_, &ap_}) b->zero();
+}
+
 std::size_t PressureSolver::memory_bytes() const {
     std::size_t b = phi_.bytes() + r_.bytes() + z_.bytes() + p_.bytes() + ap_.bytes();
     for (const Level& lv : levels_) b += lv.bx.bytes() + lv.by.bytes() + lv.bz.bytes() + lv.x.bytes() + lv.b.bytes() + lv.r.bytes();

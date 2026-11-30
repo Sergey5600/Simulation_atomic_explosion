@@ -14,6 +14,24 @@ void device_free(Device dev, void* ptr) noexcept;
 void device_copy(void* dst, Device dst_dev, const void* src, Device src_dev, std::size_t bytes);
 void device_memset_zero(Device dev, void* ptr, std::size_t bytes);
 
+// Memory accounting. Every Buffer goes through device_malloc/device_free, so `live` and
+// `peak` are exactly what the simulation's arrays hold on that device. On CUDA the driver's
+// own view (cudaMemGetInfo: total - free) is sampled after every allocation and whenever
+// sample_device_memory() is called; it also counts the CUDA context, the driver's internal
+// allocations and other programs on the same GPU (the desktop on Windows).
+struct MemoryUsage {
+    std::size_t live = 0;  // bytes allocated through device_malloc and not yet freed
+    std::size_t peak = 0;  // highest `live` so far
+    // CUDA only (zeros on the CPU):
+    std::size_t gpu_total = 0;
+    std::size_t gpu_used_first = 0;  // total - free at the first sample (before the run allocates)
+    std::size_t gpu_used_peak = 0;   // highest total - free seen at any sample
+};
+MemoryUsage memory_usage(Device dev);
+// Samples cudaMemGetInfo now (no-op without CUDA). Call once before the first allocation so
+// gpu_used_first is the baseline, then e.g. after every frame.
+void sample_device_memory();
+
 // Owning, move-only array of trivially copyable T living on one device.
 template <class T>
 class Buffer {
