@@ -276,6 +276,24 @@ void parse_solver(const toml::table& t, SolverParams& c) {
         fail("solver: disturbance must be in [0, 1.5] (above ~1 the flow blows up), disturbance_scale and "
              "disturbance_dust > 0");
     }
+    {
+        const std::string m = get_or<std::string>(t, "cap_les", c.cap_les == SolverParams::CapLes::Vreman ? "vreman"
+                                                                : c.cap_les == SolverParams::CapLes::Iles ? "iles"
+                                                                                                          : "smagorinsky");
+        if (m == "vreman") c.cap_les = SolverParams::CapLes::Vreman;
+        else if (m == "iles") c.cap_les = SolverParams::CapLes::Iles;
+        else if (m == "smagorinsky") c.cap_les = SolverParams::CapLes::Smagorinsky;
+        else fail("solver.cap_les must be \"vreman\", \"iles\" or \"smagorinsky\"");
+    }
+    c.cap_vreman = float(get_or<double>(t, "cap_vreman", c.cap_vreman));
+    c.cap_smoke_min = float(get_or<double>(t, "cap_smoke_min", c.cap_smoke_min));
+    c.cap_smoke_max = float(get_or<double>(t, "cap_smoke_max", c.cap_smoke_max));
+    c.cap_base = float(get_or<double>(t, "cap_base", c.cap_base));
+    c.cap_band = float(get_or<double>(t, "cap_band", c.cap_band));
+    if (c.cap_vreman < 0.f || c.cap_smoke_min < 0.f || c.cap_smoke_max <= c.cap_smoke_min) {
+        fail("solver: cap_vreman must be >= 0 and cap_smoke_max > cap_smoke_min >= 0");
+    }
+    if (c.cap_base < 0.f || c.cap_base > 1.f || c.cap_band <= 0.f) fail("solver: cap_base must be in [0, 1], cap_band > 0");
     c.age_temperature = float(get_or<double>(t, "age_temperature", c.age_temperature));
     c.pressure_tolerance = float(get_or<double>(t, "pressure_tolerance", c.pressure_tolerance));
     c.pressure_max_iterations = int(get_or<std::int64_t>(t, "pressure_max_iterations", c.pressure_max_iterations));

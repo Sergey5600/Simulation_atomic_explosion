@@ -50,6 +50,27 @@ struct SolverParams {
     float confinement_hot_boost = 1.5f;
     float confinement_hot_excess = 0.3f;
     float smagorinsky = 0.1f;          // subgrid turbulence constant C_s (0 = off)
+    // Eddy viscosity inside the fireball gas of the cap. MacCormack already damps the grid scale
+    // (implicit LES), and Smagorinsky adds its viscosity in any shear, laminar or not, so in the
+    // cap the two together smooth out the 2-6 voxel billows of the cauliflower surface:
+    //   Smagorinsky  same as everywhere else (old behaviour)
+    //   Iles         no explicit eddy viscosity, the advection scheme's own dissipation only
+    //   Vreman       Vreman (2004): vanishes in laminar shear, c = cap_vreman (0.07 ~ C_s 0.17)
+    // The cap is where both hold:
+    //  - fireball gas: the marker ("smoke") blends from Smagorinsky at smoke <= cap_smoke_min to
+    //    the cap model at smoke >= cap_smoke_max (this alone leaves out the skirt and clear air);
+    //  - height: above cap_base * cloud top, blended over cap_band * cloud top, where the cloud
+    //    top is the highest cell with smoke > cap_smoke_max. The marker alone does not leave out
+    //    the stem: in a surface burst the stem is the fireball's own trailing column, and 80-90 %
+    //    of its dusty voxels carry fireball gas.
+    // The disturbance keeps its Smagorinsky-based amplitude in the cap.
+    enum class CapLes { Smagorinsky, Iles, Vreman };
+    CapLes cap_les = CapLes::Vreman;
+    float cap_vreman = 0.07f;
+    float cap_smoke_min = 0.01f;
+    float cap_smoke_max = 0.05f;
+    float cap_base = 0.55f;  // fraction of the cloud top height where the cap begins
+    float cap_band = 0.1f;   // fraction of the cloud top height over which the model blends in
     float turbulent_prandtl = 1.0f;    // momentum / scalar eddy diffusivity ratio (higher = sharper smoke)
     // Stochastic backscatter ("disturbance"): random velocity kicks a few voxels across, renewed
     // every step, of about `disturbance` times the subgrid velocity C_s dx |S| per eddy turnover

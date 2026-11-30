@@ -585,11 +585,28 @@ void diffuse_faces(Device dev, FieldView src, FieldView dst, FieldView nu, Int3 
     });
 }
 
+// Vreman (2004) eddy viscosity nu = c dx^2 sqrt(B / (a_ij a_ij)) from the velocity gradient
+// a_ij = du_j/dx_i, with b_ij = sum_m a_mi a_mj and B = b11 b22 - b12^2 + b11 b33 - b13^2 + b22 b33 - b23^2.
+// B is zero for any flow that varies along one direction only (laminar shear, pure strain).
+SIM_INLINE float vreman_nu(const float a[3][3], float c_dx2) {
+    float aa = 0.f;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) aa += a[i][j] * a[i][j];
+    if (aa < 1e-20f) return 0.f;
+    float b[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) b[i][j] = a[0][i] * a[0][j] + a[1][i] * a[1][j] + a[2][i] * a[2][j];
+    const float bb = b[0][0] * b[1][1] - b[0][1] * b[0][1] + b[0][0] * b[2][2] - b[0][2] * b[0][2] +
+                     b[1][1] * b[2][2] - b[1][2] * b[1][2];
+    return bb > 0.f ? c_dx2 * sqrtf(bb / aa) : 0.f;
+}
+
 }  // namespace detail
 
 // Smagorinsky eddy viscosity nu = (C_s dx)^2 |S|, applied as explicit diffusion to the
 // velocity, theta and smoke. It stands in for the turbulent mixing of hot cloud gas with
-// entrained air that the grid cannot resolve.
+// entrained air that the grid cannot resolve. In the fireball gas of the cap it is replaced
+// by params_.cap_les (see SolverParams).
 void LowMachSolver::apply_turbulence(MacField& field, float dt) {
     if (params_.smagorinsky <= 0.f) return;
     const Int3 n = grid_.dims;
@@ -599,6 +616,25 @@ void LowMachSolver::apply_turbulence(MacField& field, float dt) {
     const float nu_max = 0.9f * dx * dx / (6.f * dt);  // explicit stability limit
     const detail::CellVelocity cv{field.u_view(), field.v_view(), field.w_view(), n};
     FieldView nu{tmp_b_.data(), n};
+    // Plain Smagorinsky viscosity for the disturbance amplitude, kept only when the cap model
+    // changes nu (scratch_.px is free between the advection and the confinement).
+    const bool cap = params_.cap_les != SolverParams::CapLes::Smagorinsky;
+    const bool vreman = params_.cap_les == SolverParams::CapLes::Vreman;
+    FieldView nu_smag{cap ? scratch_.px.data() : tmp_b_.data(), n};
+    const FieldView gas = smoke();  // fireball-gas marker (before the diffusion below swaps the buffers)
+    const float cap_lo = params_.cap_smoke_min;
+    const float cap_inv = 1.f / fmaxf(params_.cap_smoke_max - params_.cap_smoke_min, 1e-6f);
+    const float cv_dx2 = params_.cap_vreman * dx * dx;
+    // Cloud top (cells above the ground) and the height band where the cap model blends in.
+    float cap_z0 = 0.f, cap_zinv = 0.f;
+    if (cap) {
+        const float thr = params_.cap_smoke_max;
+        const float top = parallel_max(dev_, n, SIM_LAMBDA(int i, int j, int k) {
+            return gas(i, j, k) > thr ? float(k + 1) : 0.f;
+        });
+        cap_z0 = params_.cap_base * top;
+        cap_zinv = 1.f / fmaxf(params_.cap_band * top, 1.f);
+    }
 
     parallel_for(dev_, n, SIM_LAMBDA(int i, int j, int k) {
         const Float3 dxp = cv.at(i + 1, j, k), dxm = cv.at(i - 1, j, k);
@@ -609,7 +645,24 @@ void LowMachSolver::apply_turbulence(MacField& field, float dt) {
         const float sxz = 0.5f * ((dzp.x - dzm.x) + (dxp.z - dxm.z)) * inv_2dx;
         const float syz = 0.5f * ((dzp.y - dzm.y) + (dyp.z - dym.z)) * inv_2dx;
         const float s2 = uxx * uxx + uyy * uyy + uzz * uzz + 2.f * (sxy * sxy + sxz * sxz + syz * syz);
-        nu(i, j, k) = fminf(cs_dx2 * sqrtf(2.f * s2), nu_max);
+        const float smag = fminf(cs_dx2 * sqrtf(2.f * s2), nu_max);
+        if (!cap) {
+            nu(i, j, k) = smag;
+            return;
+        }
+        nu_smag(i, j, k) = smag;
+        const float x = fminf(fmaxf((gas(i, j, k) - cap_lo) * cap_inv, 0.f), 1.f);
+        const float y = fminf(fmaxf((k + 0.5f - cap_z0) * cap_zinv, 0.f), 1.f);
+        // smoothsteps: 0 outside the fireball gas or below the cap, 1 in the cap
+        const float w = x * x * (3.f - 2.f * x) * y * y * (3.f - 2.f * y);
+        float in_cap = 0.f;
+        if (vreman && w > 0.f) {
+            const float a[3][3] = {{(dxp.x - dxm.x) * inv_2dx, (dxp.y - dxm.y) * inv_2dx, (dxp.z - dxm.z) * inv_2dx},
+                                   {(dyp.x - dym.x) * inv_2dx, (dyp.y - dym.y) * inv_2dx, (dyp.z - dym.z) * inv_2dx},
+                                   {(dzp.x - dzm.x) * inv_2dx, (dzp.y - dzm.y) * inv_2dx, (dzp.z - dzm.z) * inv_2dx}};
+            in_cap = fminf(detail::vreman_nu(a, cv_dx2), nu_max);
+        }
+        nu(i, j, k) = smag + w * (in_cap - smag);
     });
 
     const float c_scalar = dt / (dx * dx * params_.turbulent_prandtl);
@@ -645,7 +698,7 @@ void LowMachSolver::apply_turbulence(MacField& field, float dt) {
     const float max_kick = 0.05f * dx / dt;  // safety net: a kick never moves gas more than 1/20 cell per step
     parallel_for(dev_, n, SIM_LAMBDA(int i, int j, int k) {
         const std::int64_t idx = i + std::int64_t(n.x) * (j + std::int64_t(n.y) * k);
-        const float nc = nu(i, j, k);
+        const float nc = nu_smag(i, j, k);
         const float hot = fmaxf(th(i, j, k) / th_a[k] - 1.f, 0.f) * inv_excess;
         const float m = fminf(fmaxf(fmaxf(hot, 20.f * sm(i, j, k)), dust.at(idx) * inv_dust), 1.f);
         amp(i, j, k) = fminf(strength * nc * inv_csdx * sqrtf(fminf(2.f * dt * nc * inv_csdx * inv_csdx, 2.f)), max_kick) * m;
