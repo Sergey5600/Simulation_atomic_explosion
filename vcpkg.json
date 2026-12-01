@@ -8,5 +8,10 @@
     "tomlplusplus",
     "doctest",
     "stb"
-  ]
+  ],
+  "vcpkg-configuration": {
+    "overlay-ports": [
+      "./vcpkg-overlays"
+    ]
+  }
 }
